@@ -604,3 +604,47 @@ test('outbound message auto_sync can be disabled via config', function () {
 
     expect(GowaMessage::where('message_id', 'NO.SYNC.999')->count())->toBe(0);
 });
+
+test('auto-downloaded media is stored with its GOWA URL and media_info MIME type', function () {
+    config(['gowa.base_url' => 'https://gowa.example.com/']);
+    $instance = GowaInstance::create(['name' => 'Media', 'device_id' => 'dev-media', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-media', [
+        'event'   => 'message',
+        'payload' => [
+            'id'         => 'WAMID.MEDIA.PATH',
+            'chat_id'    => '5511999991111@s.whatsapp.net',
+            'image'      => 'statics/media/1752404751-ad9e37ac.jpe',
+            'media_info' => ['mime_type' => 'image/jpeg', 'file_length' => 204800],
+        ],
+    ])->assertOk();
+
+    $message = GowaMessage::where('instance_id', $instance->id)->where('message_id', 'WAMID.MEDIA.PATH')->first();
+
+    expect($message?->type)->toBe('image')
+        ->and($message?->media_url)->toBe('https://gowa.example.com/statics/media/1752404751-ad9e37ac.jpe')
+        ->and($message?->media_mime)->toBe('image/jpeg');
+});
+
+test('voice notes are detected from media_info when auto-download sends path and caption', function () {
+    /** @var GowaMessageReceived|null $captured */
+    $captured = null;
+    Event::listen(GowaMessageReceived::class, function (GowaMessageReceived $event) use (&$captured) {
+        $captured = $event;
+    });
+    GowaInstance::create(['name' => 'Voice', 'device_id' => 'dev-voice', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-voice', [
+        'event'   => 'message',
+        'payload' => [
+            'id'         => 'WAMID.PTT',
+            'chat_id'    => '5511999991111@s.whatsapp.net',
+            'audio'      => ['path' => 'statics/media/ptt.oga', 'caption' => ''],
+            'media_info' => ['mime_type' => 'audio/ogg; codecs=opus', 'ptt' => true],
+        ],
+    ])->assertOk();
+
+    expect($captured?->isVoiceNote())->toBeTrue()
+        ->and($captured?->mediaPath())->toBe('statics/media/ptt.oga')
+        ->and($captured?->mediaMime())->toBe('audio/ogg; codecs=opus');
+});

@@ -292,17 +292,24 @@ Event::listen(GowaMessageReceived::class, function (GowaMessageReceived $event) 
 
     // Tratamento de Mídias (Imagens, Vídeos, Áudios, Documentos, Figurinhas)
     if ($event->isMedia()) {
-        $mediaUrl  = $event->mediaUrl();       // URL de download no servidor GOWA
+        $mediaUrl  = $event->mediaUrl();       // Arquivo guardado pelo GOWA (auto-download), senão a URL do payload
         $mediaMime = $event->mediaMime();      // ex: 'application/pdf', 'image/jpeg'
         $filename  = $event->mediaFilename();  // Nome original do arquivo (para documentos)
         $isVoice   = $event->isVoiceNote();    // true se for áudio gravado no WhatsApp (PTT)
 
         // Baixar a mídia diretamente para o Storage da sua aplicação
-        if ($mediaUrl) {
+        // Com WHATSAPP_AUTO_DOWNLOAD_MEDIA (padrão do GOWA) o arquivo já está no
+        // servidor GOWA. Sem ele, o payload só traz a URL cifrada do CDN do
+        // WhatsApp, então peça ao GOWA para baixar e decifrar antes.
+        $url = $event->mediaPath() !== null
+            ? $mediaUrl
+            : Gowa::describeMedia($event->deviceId, $event->message->chatId, $event->message->id)?->url;
+
+        if ($url) {
             $extension   = pathinfo($filename ?? '', PATHINFO_EXTENSION);
             $safeExt     = preg_match('/^[a-zA-Z0-9]{1,10}$/', $extension) ? ".{$extension}" : '';
             $destination = storage_path("app/whatsapp/{$event->message->id}{$safeExt}");
-            Gowa::downloadMedia($mediaUrl, $destination);
+            Gowa::downloadMedia($url, $destination);
         }
     }
 

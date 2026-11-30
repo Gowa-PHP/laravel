@@ -82,10 +82,8 @@ class SyncIncomingMessage implements ShouldQueue
         $direction = $incoming->isEcho ? GowaMessageDirection::Outbound : GowaMessageDirection::Inbound;
         $status = $incoming->isEcho ? GowaMessageStatus::Sent : GowaMessageStatus::Delivered;
 
-        $payloadBody = (array) ($event->raw['payload'] ?? $event->raw);
-        $mediaData = $payloadBody[$incoming->type] ?? null;
-        $mediaUrl = is_array($mediaData) ? ($mediaData['url'] ?? null) : null;
-        $mediaMime = is_array($mediaData) ? ($mediaData['mimetype'] ?? $mediaData['mime_type'] ?? null) : null;
+        $mediaUrl = $event->mediaUrl();
+        $mediaMime = $event->mediaMime();
 
         $messageValues = [
             'conversation_id' => $conversation->id,
