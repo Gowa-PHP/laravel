@@ -106,6 +106,7 @@ return [
     | `record_calls`: record all webhook deliveries in `gowa_webhook_calls` table.
     | `log_requests`: log raw incoming webhook payloads to Laravel log.
     | `prune_after_days`: days before old webhook call logs are pruned.
+    | `merge_global`: set when GOWA runs with WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL.
     |
     */
     'webhook' => [
@@ -116,6 +117,12 @@ return [
         'log_requests'     => (bool) env('GOWA_LOG_WEBHOOKS', false),
         'log_channel'      => env('GOWA_LOG_CHANNEL'),
         'prune_after_days' => (int) env('GOWA_WEBHOOK_PRUNE_DAYS', 30),
+
+        // Mirror GOWA's WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL. When GOWA also
+        // sends device events to the global URL, those deliveries are signed
+        // with the global secret, even for devices with their own. Off: a device
+        // with its own webhook_secret only accepts that secret, on any URL.
+        'merge_global' => (bool) env('GOWA_WEBHOOK_MERGE_GLOBAL', false),
     ],
 
     /*

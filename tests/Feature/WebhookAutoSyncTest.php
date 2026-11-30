@@ -666,7 +666,7 @@ test('a global webhook is attributed to the instance named by session_id', funct
         ->and(GowaMessage::where('instance_id', $sales->id)->count())->toBe(0);
 });
 
-test('a global URL is verified with the global secret even when the device has its own', function () {
+test('a device with its own secret only accepts that secret, on any URL', function () {
     withGlobalSecret('global-secret');
     GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
     $support = GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open, 'webhook_secret' => 'support-secret']);
@@ -677,8 +677,28 @@ test('a global URL is verified with the global secret even when the device has i
         'payload'    => ['id' => $id, 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
     ];
 
-    // GOWA signs global targets with the global secret
-    // (WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL), the device URL with the device's.
+    postWebhook('dev-sales', $payload('VIA.SALES.GLOBAL'), 'global-secret')->assertForbidden();
+    postWebhook('dev-sales', $payload('VIA.SALES.OWN'), 'support-secret')->assertOk();
+    postWebhook('dev-support', $payload('OWN.GLOBAL'), 'global-secret')->assertForbidden();
+    postWebhook('dev-support', $payload('OWN.OWN'), 'support-secret')->assertOk();
+
+    expect(GowaMessage::where('instance_id', $support->id)->pluck('message_id')->sort()->values()->all())
+        ->toBe(['OWN.OWN', 'VIA.SALES.OWN']);
+});
+
+test('with merge_global, deliveries reaching another URL carry the global secret', function () {
+    withGlobalSecret('global-secret');
+    config(['gowa.webhook.merge_global' => true]);
+    GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+    $support = GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open, 'webhook_secret' => 'support-secret']);
+
+    $payload = fn(string $id) => [
+        'event'      => 'message',
+        'session_id' => 'dev-support',
+        'payload'    => ['id' => $id, 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ];
+
+    // GOWA signs global targets with the global secret, the device URL with the device's.
     postWebhook('dev-sales', $payload('GLOBAL.1'), 'global-secret')->assertOk();
     postWebhook('dev-sales', $payload('GLOBAL.2'), 'support-secret')->assertForbidden();
     postWebhook('dev-support', $payload('OWN.1'), 'support-secret')->assertOk();

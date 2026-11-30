@@ -43,13 +43,18 @@ final class GowaWebhookController extends Controller
             $instance = $instanceModel::query()->where('device_id', $deviceId)->first();
         }
 
-        // The signing secret follows the destination, not the device. A device's
-        // own webhook URL is signed with its webhook_secret; any other URL is a
-        // global target, signed with the global secret even for devices that
-        // have their own (WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL in GOWA 9.11).
-        $isOwnUrl = $instance !== null && $deviceId === $routeDeviceId;
+        // Which secret proves the delivery:
+        // - a known device with its own webhook_secret: that secret, on any URL.
+        //   Only with gowa.webhook.merge_global (GOWA's
+        //   WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL) may a delivery reaching another
+        //   URL carry the global secret, as GOWA signs global targets with it.
+        // - a known device without a secret: the global one (model fallback).
+        // - an unknown device: the global secret only.
+        $hasOwnSecret = $instance !== null && ! empty($instance->webhook_secret);
+        $acceptsGlobalHere = $deviceId !== $routeDeviceId && (bool) config('gowa.webhook.merge_global', false);
+        $verifyWithInstance = $instance !== null && ($hasOwnSecret ? ! $acceptsGlobalHere : true);
 
-        if ($isOwnUrl) {
+        if ($verifyWithInstance) {
             if (! $instance->verifyWebhookSignature($request)) {
                 return response('', 403);
             }

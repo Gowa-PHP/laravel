@@ -89,7 +89,12 @@ GOWA_LOG_WEBHOOKS=false
 >
 > Com um `WHATSAPP_WEBHOOK` global, todos os devices enviam para a mesma URL. O
 > package atribui então cada entrega à instância indicada pelo `session_id` do
-> payload (o id passado a `POST /devices`), e usa o `{deviceId}` do path como recurso.
+> payload (o id passado a `POST /devices`), ou ao `{deviceId}` do path quando o payload
+> não o traz. Um `session_id` não registado é gravado sem instância.
+>
+> Um device com `webhook_secret` próprio só aceita esse secret. Se o GOWA corre com
+> `WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL=true`, defina também `GOWA_WEBHOOK_MERGE_GLOBAL=true`:
+> o GOWA assina então com o secret global as cópias que envia à URL global.
 
 ## Como Usar
 
