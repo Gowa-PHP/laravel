@@ -28,48 +28,72 @@ class GowaMessageReceived
 
     public function isMedia(): bool
     {
-        return in_array($this->message->type, ['image', 'video', 'audio', 'document', 'sticker'], true);
+        return $this->message->isMedia();
     }
 
     /**
+     * The message's media object, normalised by the SDK: GOWA sends a stored
+     * path (string or {path, caption}) when WHATSAPP_AUTO_DOWNLOAD_MEDIA is on,
+     * its default, and {url, caption} otherwise. payload.media_info is merged in.
+     *
      * @return array<string, mixed>|null
      */
     public function mediaData(): ?array
     {
-        $payloadBody = (array) ($this->raw['payload'] ?? $this->raw);
+        $media = $this->message->mediaPayload();
 
-        return isset($payloadBody[$this->message->type]) && is_array($payloadBody[$this->message->type])
-            ? $payloadBody[$this->message->type]
-            : null;
+        return $media === [] ? null : $media;
     }
 
+    /**
+     * Path of the file GOWA stored, e.g. "statics/media/1752404751-ad9e37ac.jpe".
+     */
+    public function mediaPath(): ?string
+    {
+        return $this->message->mediaPath();
+    }
+
+    /**
+     * Where to download the media.
+     *
+     * With auto-download on, this is the file GOWA stored, under gowa.base_url
+     * (GOWA serves it at /statics). Otherwise it is the URL in the payload,
+     * which for live WhatsApp media is the encrypted CDN file: use
+     * Gowa::describeMedia() to get a downloadable copy instead.
+     */
     public function mediaUrl(): ?string
     {
-        $data = $this->mediaData();
+        $path = $this->mediaPath();
 
-        return is_string($data['url'] ?? null) ? $data['url'] : null;
+        if ($path !== null) {
+            if (preg_match('#^https?://#i', $path) === 1) {
+                return $path;
+            }
+
+            $baseUrl = rtrim((string) config('gowa.base_url', ''), '/');
+
+            return $baseUrl === '' ? $path : $baseUrl . '/' . ltrim($path, '/');
+        }
+
+        return $this->message->mediaUrl();
     }
 
     public function mediaMime(): ?string
     {
-        $data = $this->mediaData();
-        $mime = $data['mimetype'] ?? $data['mime_type'] ?? null;
-
-        return is_string($mime) ? $mime : null;
+        return $this->message->mediaMimeType();
     }
 
     public function mediaFilename(): ?string
     {
-        $data = $this->mediaData();
+        $data = $this->mediaData() ?? [];
+        $name = $data['file_name'] ?? $data['filename'] ?? null;
 
-        return is_string($data['filename'] ?? null) ? $data['filename'] : null;
+        return is_string($name) && $name !== '' ? $name : null;
     }
 
     public function isVoiceNote(): bool
     {
-        $data = $this->mediaData();
-
-        return $this->message->type === 'audio' && (bool) ($data['ptt'] ?? false);
+        return $this->message->isVoiceNote();
     }
 
     public function isLocation(): bool

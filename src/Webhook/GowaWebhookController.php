@@ -25,6 +25,21 @@ final class GowaWebhookController extends Controller
         $isStateless = (bool) (config('gowa.stateless', false) || config('gowa.driver_only', false));
         $instanceModel = $isStateless ? null : config('gowa.models.instance');
 
+        $parsed = WebhookParser::parse($request->getContent());
+
+        // GOWA does not add anything to the webhook URL: with one global
+        // WHATSAPP_WEBHOOK every device posts to the same address. The envelope's
+        // session_id names the emitting slot (the id given to POST /devices), so
+        // it takes precedence over the {deviceId} in the path when it matches a
+        // local instance. The signature is still checked against that instance.
+        $sessionId = $parsed->sessionId;
+        if ($sessionId !== null && $sessionId !== $deviceId) {
+            if ($isStateless || ! $instanceModel || ! class_exists($instanceModel)
+                || $instanceModel::query()->where('device_id', $sessionId)->exists()) {
+                $deviceId = $sessionId;
+            }
+        }
+
         /** @var \Gowa\Laravel\Models\GowaInstance|null $instance */
         $instance = null;
         if (! $isStateless && $instanceModel && class_exists($instanceModel)) {
@@ -61,8 +76,6 @@ final class GowaWebhookController extends Controller
             // Signature checks out, but this device has no local instance row.
             $instanceId = null;
         }
-
-        $parsed = WebhookParser::parse($request->getContent());
 
         // Record the delivery before dispatching, so a listener that blows up still has
         // a row to mark as failed. Queued listeners run after this request is gone.

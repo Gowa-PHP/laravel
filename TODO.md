@@ -64,7 +64,9 @@ Levantamento feito em 2026-09-01 sobre o trabalho não commitado da sessão ante
       resolução do servidor: secret do device, senão `gowa.webhook.secret`; sem
       nenhum, 403. Confirmado contra `go-whatsapp-web-multidevice`: o servidor assina
       sempre (`webhook.go:65`) e cai para o secret global (`webhook.go:22,28-30`),
-      que nunca é vazio (`settings.go:49`). 10 testes passaram a enviar pedidos
+      que na altura nunca era vazio (`settings.go:49`). **Desde o GOWA 9.8 (#924)
+      deixou de ser verdade**: sem `WHATSAPP_WEBHOOK_SECRET` o servidor gera um secret
+      aleatório a cada arranque, por isso o secret tem de ser definido explicitamente. 10 testes passaram a enviar pedidos
       assinados via helper `postWebhook()` em `tests/Pest.php`.
       READMEs documentam que `GOWA_WEBHOOK_SECRET` é obrigatório.
       `64 passed (138 assertions)`.

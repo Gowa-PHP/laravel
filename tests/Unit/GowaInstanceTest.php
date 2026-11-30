@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Gowa\Laravel\Enums\GowaInstanceStatus;
 use Gowa\Laravel\Models\GowaInstance;
 use Gowa\Sdk\GowaClient;
 use Illuminate\Http\Request;
@@ -89,3 +90,12 @@ test('non-open status is not connected', function () {
         expect($instance->status->isConnected())->toBeFalse();
     }
 });
+
+test('GOWA device states map to instance status, with only logged_in open', function (string $state, GowaInstanceStatus $status) {
+    expect(GowaInstanceStatus::fromGowaState($state))->toBe($status);
+})->with([
+    ['logged_in', GowaInstanceStatus::Open],
+    ['connected', GowaInstanceStatus::Connecting],
+    ['connecting', GowaInstanceStatus::Connecting],
+    ['disconnected', GowaInstanceStatus::Close],
+]);

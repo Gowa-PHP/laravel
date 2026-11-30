@@ -33,7 +33,7 @@ Este pacote interage com o ecossistema backend em Go criado pela comunidade open
 ## Requisitos
 
 - PHP >= 8.3
-- Laravel 10, 11, 12 ou 13
+- Laravel 11, 12 ou 13
 - [`gowa-php/sdk`](https://packagist.org/packages/gowa-php/sdk) ^1.5
 - Uma instância ativa do servidor API REST **[GOWA (go-whatsapp-web-multidevice)](https://github.com/aldinokemal/go-whatsapp-web-multidevice)** (`GOWA_BASE_URL`)
 
@@ -81,6 +81,15 @@ GOWA_LOG_WEBHOOKS=false
 > essa ordem: primeiro `gowa_instances.webhook_secret`, depois `gowa.webhook.secret`.
 > Sem secret de nenhum dos lados a assinatura não pode ser verificada e o pedido é
 > rejeitado com `403` — um webhook não assinado nunca é aceite.
+>
+> Defina `WHATSAPP_WEBHOOK_SECRET` explicitamente no servidor GOWA, com o mesmo valor
+> de `GOWA_WEBHOOK_SECRET`. Desde o GOWA 9.8, um secret não definido deixou de ser o
+> padrão `secret`: o servidor gera um aleatório a cada arranque, e as assinaturas
+> deixam de bater depois de cada restart.
+>
+> Com um `WHATSAPP_WEBHOOK` global, todos os devices enviam para a mesma URL. O
+> package atribui então cada entrega à instância indicada pelo `session_id` do
+> payload (o id passado a `POST /devices`), e usa o `{deviceId}` do path como recurso.
 
 ## Como Usar
 
@@ -292,17 +301,24 @@ Event::listen(GowaMessageReceived::class, function (GowaMessageReceived $event) 
 
     // Tratamento de Mídias (Imagens, Vídeos, Áudios, Documentos, Figurinhas)
     if ($event->isMedia()) {
-        $mediaUrl  = $event->mediaUrl();       // URL de download no servidor GOWA
+        $mediaUrl  = $event->mediaUrl();       // Arquivo guardado pelo GOWA (auto-download), senão a URL do payload
         $mediaMime = $event->mediaMime();      // ex: 'application/pdf', 'image/jpeg'
         $filename  = $event->mediaFilename();  // Nome original do arquivo (para documentos)
         $isVoice   = $event->isVoiceNote();    // true se for áudio gravado no WhatsApp (PTT)
 
         // Baixar a mídia diretamente para o Storage da sua aplicação
-        if ($mediaUrl) {
+        // Com WHATSAPP_AUTO_DOWNLOAD_MEDIA (padrão do GOWA) o arquivo já está no
+        // servidor GOWA. Sem ele, o payload só traz a URL cifrada do CDN do
+        // WhatsApp, então peça ao GOWA para baixar e decifrar antes.
+        $url = $event->mediaPath() !== null
+            ? $mediaUrl
+            : Gowa::describeMedia($event->deviceId, $event->message->chatId, $event->message->id)?->url;
+
+        if ($url) {
             $extension   = pathinfo($filename ?? '', PATHINFO_EXTENSION);
             $safeExt     = preg_match('/^[a-zA-Z0-9]{1,10}$/', $extension) ? ".{$extension}" : '';
             $destination = storage_path("app/whatsapp/{$event->message->id}{$safeExt}");
-            Gowa::downloadMedia($mediaUrl, $destination);
+            Gowa::downloadMedia($url, $destination);
         }
     }
 

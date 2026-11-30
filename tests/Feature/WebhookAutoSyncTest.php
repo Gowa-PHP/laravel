@@ -604,3 +604,222 @@ test('outbound message auto_sync can be disabled via config', function () {
 
     expect(GowaMessage::where('message_id', 'NO.SYNC.999')->count())->toBe(0);
 });
+
+test('auto-downloaded media is stored with its GOWA URL and media_info MIME type', function () {
+    config(['gowa.base_url' => 'https://gowa.example.com/']);
+    $instance = GowaInstance::create(['name' => 'Media', 'device_id' => 'dev-media', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-media', [
+        'event'   => 'message',
+        'payload' => [
+            'id'         => 'WAMID.MEDIA.PATH',
+            'chat_id'    => '5511999991111@s.whatsapp.net',
+            'image'      => 'statics/media/1752404751-ad9e37ac.jpe',
+            'media_info' => ['mime_type' => 'image/jpeg', 'file_length' => 204800],
+        ],
+    ])->assertOk();
+
+    $message = GowaMessage::where('instance_id', $instance->id)->where('message_id', 'WAMID.MEDIA.PATH')->first();
+
+    expect($message?->type)->toBe('image')
+        ->and($message?->media_url)->toBe('https://gowa.example.com/statics/media/1752404751-ad9e37ac.jpe')
+        ->and($message?->media_mime)->toBe('image/jpeg');
+});
+
+test('voice notes are detected from media_info when auto-download sends path and caption', function () {
+    /** @var GowaMessageReceived|null $captured */
+    $captured = null;
+    Event::listen(GowaMessageReceived::class, function (GowaMessageReceived $event) use (&$captured) {
+        $captured = $event;
+    });
+    GowaInstance::create(['name' => 'Voice', 'device_id' => 'dev-voice', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-voice', [
+        'event'   => 'message',
+        'payload' => [
+            'id'         => 'WAMID.PTT',
+            'chat_id'    => '5511999991111@s.whatsapp.net',
+            'audio'      => ['path' => 'statics/media/ptt.oga', 'caption' => ''],
+            'media_info' => ['mime_type' => 'audio/ogg; codecs=opus', 'ptt' => true],
+        ],
+    ])->assertOk();
+
+    expect($captured?->isVoiceNote())->toBeTrue()
+        ->and($captured?->mediaPath())->toBe('statics/media/ptt.oga')
+        ->and($captured?->mediaMime())->toBe('audio/ogg; codecs=opus');
+});
+
+test('a global webhook is attributed to the instance named by session_id', function () {
+    $sales = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+    $support = GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open]);
+
+    // Every device posts to the same URL; only the envelope says which one sent it.
+    postWebhook('dev-sales', [
+        'event'      => 'message',
+        'device_id'  => '5511900000002@s.whatsapp.net',
+        'session_id' => 'dev-support',
+        'payload'    => ['id' => 'WAMID.SUPPORT.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    expect(GowaMessage::where('message_id', 'WAMID.SUPPORT.1')->value('instance_id'))->toBe($support->id)
+        ->and(GowaMessage::where('instance_id', $sales->id)->count())->toBe(0);
+});
+
+test('session_id is checked against the signature of the instance it names', function () {
+    withGlobalSecret('global-secret');
+    GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+    GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open, 'webhook_secret' => 'support-secret']);
+
+    $payload = [
+        'event'      => 'message',
+        'session_id' => 'dev-support',
+        'payload'    => ['id' => 'WAMID.FORGED', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ];
+
+    postWebhook('dev-sales', $payload, 'global-secret')->assertForbidden();
+    postWebhook('dev-sales', $payload, 'support-secret')->assertOk();
+});
+
+test('an unknown session_id falls back to the device in the URL', function () {
+    $sales = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-sales', [
+        'event'      => 'message',
+        'session_id' => '5511900000001@s.whatsapp.net',
+        'payload'    => ['id' => 'WAMID.AUTO.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    expect(GowaMessage::where('message_id', 'WAMID.AUTO.1')->value('instance_id'))->toBe($sales->id);
+});
+
+test('device.logged_out closes the instance and keeps the reason', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-out', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-out', [
+        'event'      => 'device.logged_out',
+        'session_id' => 'dev-out',
+        'payload'    => ['code' => 401, 'reason' => 'logged out from another device', 'on_connect' => true],
+    ])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Close)
+        ->and($instance->meta['device_event']['event'])->toBe('device.logged_out')
+        ->and($instance->meta['device_event']['payload']['code'])->toBe(401);
+});
+
+test('device.reachout_timelock is recorded without closing the instance', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-lock', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-lock', ['event' => 'device.reachout_timelock', 'payload' => ['is_active' => true]])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->meta['device_event']['event'])->toBe('device.reachout_timelock');
+});
+
+test('an incoming message marks a paired instance as open', function () {
+    $instance = GowaInstance::create(['name' => 'New', 'device_id' => 'dev-new', 'status' => GowaInstanceStatus::Created]);
+
+    postWebhook('dev-new', [
+        'event'   => 'message',
+        'payload' => ['id' => 'WAMID.FIRST', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->connected_at)->not->toBeNull();
+});
+
+test('played receipts mark the message read', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-played', 'status' => GowaInstanceStatus::Open]);
+    $conversation = GowaConversation::create(['instance_id' => $instance->id, 'contact_jid' => '5511999991111@s.whatsapp.net', 'contact_phone' => '5511999991111']);
+    GowaMessage::create([
+        'instance_id'     => $instance->id,
+        'conversation_id' => $conversation->id,
+        'message_id'      => 'WAMID.VOICE.OUT',
+        'direction'       => GowaMessageDirection::Outbound,
+        'status'          => GowaMessageStatus::Delivered,
+        'type'            => 'audio',
+    ]);
+
+    postWebhook('dev-played', [
+        'event'   => 'message.ack',
+        'payload' => ['ids' => ['WAMID.VOICE.OUT'], 'receipt_type' => 'played', 'chat_id' => '5511999991111@s.whatsapp.net'],
+    ])->assertOk();
+
+    $message = GowaMessage::where('message_id', 'WAMID.VOICE.OUT')->first();
+    expect($message?->status)->toBe(GowaMessageStatus::Read)
+        ->and($message?->read_at)->not->toBeNull();
+});
+
+test('group messages do not rename the conversation after the participant', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-group', 'status' => GowaInstanceStatus::Open]);
+
+    foreach (['Alice' => 'G.1', 'Bob' => 'G.2'] as $name => $id) {
+        postWebhook('dev-group', [
+            'event'   => 'message',
+            'payload' => [
+                'id'                  => $id,
+                'chat_id'             => '120363402106@g.us',
+                'from'                => '5511999990000@s.whatsapp.net',
+                'sender_display_name' => $name,
+                'body'                => 'oi',
+            ],
+        ])->assertOk();
+    }
+
+    $conversation = GowaConversation::where('instance_id', $instance->id)->where('contact_jid', '120363402106@g.us')->first();
+    expect($conversation?->contact_name)->toBeNull()
+        ->and($conversation?->contact_phone)->toBe('120363402106');
+});
+
+test('a LID chat takes the contact phone from the sender', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-lid', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-lid', [
+        'event'   => 'message',
+        'payload' => [
+            'id'      => 'LID.1',
+            'chat_id' => '251556368777322@lid',
+            'from'    => '5511999991111@s.whatsapp.net',
+            'body'    => 'oi',
+        ],
+    ])->assertOk();
+
+    expect(GowaConversation::where('instance_id', $instance->id)->value('contact_phone'))->toBe('5511999991111');
+});
+
+test('a message older than the last logout does not reopen the instance', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-late', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-late', [
+        'event'     => 'device.logged_out',
+        'timestamp' => '2026-11-30T12:00:00Z',
+        'payload'   => ['code' => 401, 'reason' => 'logged out from another device'],
+    ])->assertOk();
+
+    postWebhook('dev-late', [
+        'event'   => 'message',
+        'payload' => ['id' => 'LATE.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi', 'timestamp' => '2026-11-30T11:59:00Z'],
+    ])->assertOk();
+
+    expect($instance->refresh()->status)->toBe(GowaInstanceStatus::Close);
+
+    postWebhook('dev-late', [
+        'event'   => 'message',
+        'payload' => ['id' => 'NEW.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi', 'timestamp' => '2026-11-30T12:05:00Z'],
+    ])->assertOk();
+
+    expect($instance->refresh()->status)->toBe(GowaInstanceStatus::Open);
+});
+
+test('an older device event does not overwrite a newer one', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-order', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-order', ['event' => 'device.reachout_timelock', 'timestamp' => '2026-11-30T12:10:00Z', 'payload' => []])->assertOk();
+    postWebhook('dev-order', ['event' => 'device.logged_out', 'timestamp' => '2026-11-30T12:00:00Z', 'payload' => ['code' => 401]])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->meta['device_event']['event'])->toBe('device.reachout_timelock');
+});
