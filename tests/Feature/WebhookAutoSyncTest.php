@@ -856,3 +856,25 @@ test('an echo in a direct chat keeps the contact phone, not the account number',
 
     expect(GowaConversation::where('instance_id', $instance->id)->value('contact_phone'))->toBe('5511999991111');
 });
+
+test('a logout older than the last message does not close the instance', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-race', 'status' => GowaInstanceStatus::Open, 'meta' => ['owner' => 'kept']]);
+
+    // Queued out of order: the 12:05 message is handled before the 12:00 logout.
+    postWebhook('dev-race', [
+        'event'   => 'message',
+        'payload' => ['id' => 'RACE.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi', 'timestamp' => '2026-11-30T12:05:00Z'],
+    ])->assertOk();
+    postWebhook('dev-race', ['event' => 'device.logged_out', 'timestamp' => '2026-11-30T12:00:00Z', 'payload' => ['code' => 401]])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->meta['device_event']['event'])->toBe('device.logged_out')
+        ->and($instance->meta['owner'])->toBe('kept');
+
+    // A logout after the last message still closes it.
+    postWebhook('dev-race', ['event' => 'device.logged_out', 'timestamp' => '2026-11-30T12:10:00Z', 'payload' => ['code' => 401]])->assertOk();
+
+    expect($instance->refresh()->status)->toBe(GowaInstanceStatus::Close)
+        ->and($instance->meta['last_message_at'])->toBe('2026-11-30T12:05:00+00:00');
+});
