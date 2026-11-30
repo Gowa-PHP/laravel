@@ -81,6 +81,15 @@ GOWA_LOG_WEBHOOKS=false
 > order: `gowa_instances.webhook_secret` first, then `gowa.webhook.secret`. With no
 > secret on either side the signature cannot be verified and the request is rejected
 > with `403` -- an unsigned webhook is never accepted.
+>
+> Set `WHATSAPP_WEBHOOK_SECRET` on the GOWA server explicitly, to the same value as
+> `GOWA_WEBHOOK_SECRET`. Since GOWA 9.8 an unset secret is no longer the default
+> `secret`: the server generates a random one on every start, so signatures stop
+> matching after each restart.
+>
+> With one global `WHATSAPP_WEBHOOK` every device posts to the same URL. The package
+> then attributes each delivery to the instance named by the payload's `session_id`
+> (the id passed to `POST /devices`), falling back to the `{deviceId}` in the path.
 
 ## Usage
 

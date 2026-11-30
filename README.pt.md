@@ -81,6 +81,15 @@ GOWA_LOG_WEBHOOKS=false
 > essa ordem: primeiro `gowa_instances.webhook_secret`, depois `gowa.webhook.secret`.
 > Sem secret de nenhum dos lados a assinatura não pode ser verificada e o pedido é
 > rejeitado com `403` — um webhook não assinado nunca é aceite.
+>
+> Defina `WHATSAPP_WEBHOOK_SECRET` explicitamente no servidor GOWA, com o mesmo valor
+> de `GOWA_WEBHOOK_SECRET`. Desde o GOWA 9.8, um secret não definido deixou de ser o
+> padrão `secret`: o servidor gera um aleatório a cada arranque, e as assinaturas
+> deixam de bater depois de cada restart.
+>
+> Com um `WHATSAPP_WEBHOOK` global, todos os devices enviam para a mesma URL. O
+> package atribui então cada entrega à instância indicada pelo `session_id` do
+> payload (o id passado a `POST /devices`), e usa o `{deviceId}` do path como recurso.
 
 ## Como Usar
 
