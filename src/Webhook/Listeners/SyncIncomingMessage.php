@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Gowa\Laravel\Webhook\Listeners;
 
+use Gowa\Laravel\Enums\GowaInstanceStatus;
 use Gowa\Laravel\Enums\GowaMessageDirection;
 use Gowa\Laravel\Enums\GowaMessageStatus;
 use Gowa\Laravel\Models\GowaWebhookCall;
@@ -40,7 +41,13 @@ class SyncIncomingMessage implements ShouldQueue
             return;
         }
 
-        $instance->update(['last_seen_at' => now()]);
+        // A delivered message proves the device has a working session.
+        $instanceValues = ['last_seen_at' => now()];
+        if ($instance->status !== GowaInstanceStatus::Open) {
+            $instanceValues['status'] = GowaInstanceStatus::Open;
+            $instanceValues['connected_at'] = now();
+        }
+        $instance->update($instanceValues);
 
         $incoming = $event->message;
         $chatId = $incoming->chatId;

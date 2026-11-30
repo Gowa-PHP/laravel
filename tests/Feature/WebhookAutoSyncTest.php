@@ -691,3 +691,41 @@ test('an unknown session_id falls back to the device in the URL', function () {
 
     expect(GowaMessage::where('message_id', 'WAMID.AUTO.1')->value('instance_id'))->toBe($sales->id);
 });
+
+test('device.logged_out closes the instance and keeps the reason', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-out', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-out', [
+        'event'      => 'device.logged_out',
+        'session_id' => 'dev-out',
+        'payload'    => ['code' => 401, 'reason' => 'logged out from another device', 'on_connect' => true],
+    ])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Close)
+        ->and($instance->meta['device_event']['event'])->toBe('device.logged_out')
+        ->and($instance->meta['device_event']['payload']['code'])->toBe(401);
+});
+
+test('device.reachout_timelock is recorded without closing the instance', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-lock', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-lock', ['event' => 'device.reachout_timelock', 'payload' => ['is_active' => true]])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->meta['device_event']['event'])->toBe('device.reachout_timelock');
+});
+
+test('an incoming message marks a paired instance as open', function () {
+    $instance = GowaInstance::create(['name' => 'New', 'device_id' => 'dev-new', 'status' => GowaInstanceStatus::Created]);
+
+    postWebhook('dev-new', [
+        'event'   => 'message',
+        'payload' => ['id' => 'WAMID.FIRST', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->connected_at)->not->toBeNull();
+});

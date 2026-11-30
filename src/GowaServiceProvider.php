@@ -90,6 +90,11 @@ class GowaServiceProvider extends ServiceProvider
             \Gowa\Laravel\Webhook\Events\GowaWebhookReceived::class,
             \Gowa\Laravel\Webhook\Listeners\LogWebhookRequest::class,
         );
+
+        \Illuminate\Support\Facades\Event::listen(
+            \Gowa\Laravel\Webhook\Events\GowaWebhookReceived::class,
+            \Gowa\Laravel\Webhook\Listeners\SyncDeviceStatus::class,
+        );
     }
 
     private function registerStatelessWebhookListeners(): void
