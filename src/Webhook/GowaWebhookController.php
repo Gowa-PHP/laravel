@@ -27,17 +27,14 @@ final class GowaWebhookController extends Controller
 
         $parsed = WebhookParser::parse($request->getContent());
 
-        // GOWA does not add anything to the webhook URL: with one global
-        // WHATSAPP_WEBHOOK every device posts to the same address. The envelope's
-        // session_id names the emitting slot (the id given to POST /devices), so
-        // it takes precedence over the {deviceId} in the path when it matches a
-        // local instance. The signature is still checked against that instance.
-        $sessionId = $parsed->sessionId;
-        if ($sessionId !== null && $sessionId !== $deviceId) {
-            if ($isStateless || ! $instanceModel || ! class_exists($instanceModel)
-                || $instanceModel::query()->where('device_id', $sessionId)->exists()) {
-                $deviceId = $sessionId;
-            }
+        // Identity comes from the envelope. GOWA adds nothing to the webhook URL,
+        // so with a global WHATSAPP_WEBHOOK every device posts to the same
+        // {deviceId}; session_id names the emitting slot (the id given to
+        // POST /devices). An unknown session stays unknown: it is never folded
+        // into the instance of the URL.
+        $routeDeviceId = $deviceId;
+        if ($parsed->sessionId !== null) {
+            $deviceId = $parsed->sessionId;
         }
 
         /** @var \Gowa\Laravel\Models\GowaInstance|null $instance */
@@ -46,15 +43,24 @@ final class GowaWebhookController extends Controller
             $instance = $instanceModel::query()->where('device_id', $deviceId)->first();
         }
 
-        if ($instance !== null) {
+        // Which secret proves the delivery:
+        // - a known device with its own webhook_secret: that secret, on any URL.
+        //   Only with gowa.webhook.merge_global (GOWA's
+        //   WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL) may a delivery reaching another
+        //   URL carry the global secret, as GOWA signs global targets with it.
+        // - a known device without a secret: the global one (model fallback).
+        // - an unknown device: the global secret only.
+        $hasOwnSecret = $instance !== null && ! empty($instance->webhook_secret);
+        $acceptsGlobalHere = $deviceId !== $routeDeviceId && (bool) config('gowa.webhook.merge_global', false);
+        $verifyWithInstance = $instance !== null && ($hasOwnSecret ? ! $acceptsGlobalHere : true);
+
+        if ($verifyWithInstance) {
             if (! $instance->verifyWebhookSignature($request)) {
                 return response('', 403);
             }
-            $instanceId = $instance->id;
         } else {
-            // Unknown device: the only accepted proof is a valid HMAC signature made
-            // with the global secret. Never treat a device id from the URL as an
-            // authentication signal -- it travels in the clear on every delivery.
+            // Never treat a device id from the URL or the payload as an
+            // authentication signal -- both travel in the clear on every delivery.
             $globalSecret = config('gowa.webhook.secret');
 
             if ($globalSecret === null || $globalSecret === '') {
@@ -72,10 +78,9 @@ final class GowaWebhookController extends Controller
             if (! \Gowa\Sdk\Security\WebhookSignature::verify($request->getContent(), $signatureHeader, $globalSecret)) {
                 return response('', 403);
             }
-
-            // Signature checks out, but this device has no local instance row.
-            $instanceId = null;
         }
+
+        $instanceId = $instance?->id;
 
         // Record the delivery before dispatching, so a listener that blows up still has
         // a row to mark as failed. Queued listeners run after this request is gone.
