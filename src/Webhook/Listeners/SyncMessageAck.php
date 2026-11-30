@@ -36,7 +36,9 @@ class SyncMessageAck implements ShouldQueue
         $messageModel = config('gowa.models.message', \Gowa\Laravel\Models\GowaMessage::class);
         $ack = $event->ack;
 
-        if ($ack->isRead()) {
+        // A played voice note or video was necessarily seen: GOWA forwards
+        // "played" receipts since 9.9, and they would otherwise be dropped.
+        if ($ack->isRead() || $ack->isPlayed()) {
             // Populate delivered_at if not already populated
             $messageModel::where('instance_id', $event->instanceId)
                 ->whereIn('message_id', $ack->messageIds)
@@ -45,10 +47,12 @@ class SyncMessageAck implements ShouldQueue
 
             $messageModel::where('instance_id', $event->instanceId)
                 ->whereIn('message_id', $ack->messageIds)
-                ->update([
-                    'status'  => GowaMessageStatus::Read,
-                    'read_at' => now(),
-                ]);
+                ->update(['status' => GowaMessageStatus::Read]);
+
+            $messageModel::where('instance_id', $event->instanceId)
+                ->whereIn('message_id', $ack->messageIds)
+                ->whereNull('read_at')
+                ->update(['read_at' => now()]);
         } elseif ($ack->isDelivered()) {
             // Prevent regressing a message that has already been read
             $messageModel::where('instance_id', $event->instanceId)

@@ -729,3 +729,62 @@ test('an incoming message marks a paired instance as open', function () {
     expect($instance->status)->toBe(GowaInstanceStatus::Open)
         ->and($instance->connected_at)->not->toBeNull();
 });
+
+test('played receipts mark the message read', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-played', 'status' => GowaInstanceStatus::Open]);
+    $conversation = GowaConversation::create(['instance_id' => $instance->id, 'contact_jid' => '5511999991111@s.whatsapp.net', 'contact_phone' => '5511999991111']);
+    GowaMessage::create([
+        'instance_id'     => $instance->id,
+        'conversation_id' => $conversation->id,
+        'message_id'      => 'WAMID.VOICE.OUT',
+        'direction'       => GowaMessageDirection::Outbound,
+        'status'          => GowaMessageStatus::Delivered,
+        'type'            => 'audio',
+    ]);
+
+    postWebhook('dev-played', [
+        'event'   => 'message.ack',
+        'payload' => ['ids' => ['WAMID.VOICE.OUT'], 'receipt_type' => 'played', 'chat_id' => '5511999991111@s.whatsapp.net'],
+    ])->assertOk();
+
+    $message = GowaMessage::where('message_id', 'WAMID.VOICE.OUT')->first();
+    expect($message?->status)->toBe(GowaMessageStatus::Read)
+        ->and($message?->read_at)->not->toBeNull();
+});
+
+test('group messages do not rename the conversation after the participant', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-group', 'status' => GowaInstanceStatus::Open]);
+
+    foreach (['Alice' => 'G.1', 'Bob' => 'G.2'] as $name => $id) {
+        postWebhook('dev-group', [
+            'event'   => 'message',
+            'payload' => [
+                'id'                  => $id,
+                'chat_id'             => '120363402106@g.us',
+                'from'                => '5511999990000@s.whatsapp.net',
+                'sender_display_name' => $name,
+                'body'                => 'oi',
+            ],
+        ])->assertOk();
+    }
+
+    $conversation = GowaConversation::where('instance_id', $instance->id)->where('contact_jid', '120363402106@g.us')->first();
+    expect($conversation?->contact_name)->toBeNull()
+        ->and($conversation?->contact_phone)->toBe('120363402106');
+});
+
+test('a LID chat takes the contact phone from the sender', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-lid', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-lid', [
+        'event'   => 'message',
+        'payload' => [
+            'id'      => 'LID.1',
+            'chat_id' => '251556368777322@lid',
+            'from'    => '5511999991111@s.whatsapp.net',
+            'body'    => 'oi',
+        ],
+    ])->assertOk();
+
+    expect(GowaConversation::where('instance_id', $instance->id)->value('contact_phone'))->toBe('5511999991111');
+});

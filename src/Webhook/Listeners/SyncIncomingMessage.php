@@ -51,16 +51,22 @@ class SyncIncomingMessage implements ShouldQueue
 
         $incoming = $event->message;
         $chatId = $incoming->chatId;
-        $phone = $incoming->phone;
         $senderName = $incoming->senderName;
+
+        // The conversation is keyed by chat_id. In a group that is the group,
+        // while the sender fields describe whichever participant wrote last, so
+        // they must not rename the conversation. In a direct chat whose chat_id
+        // is a LID, from carries the phone number when GOWA knows it.
+        $phone = $incoming->isGroup ? $incoming->phone : ($incoming->senderPhone() ?? $incoming->phone);
 
         $conversationValues = [
             'contact_phone'   => $phone,
             'last_message_at' => now(),
         ];
 
-        // Protect existing contact_name from being overwritten by null or device echo
-        if (! empty($senderName) && ! $incoming->isEcho) {
+        // Protect existing contact_name from being overwritten by null, by the
+        // device's own echo, or by a group participant's name.
+        if (! empty($senderName) && ! $incoming->isEcho && ! $incoming->isGroup) {
             $conversationValues['contact_name'] = $senderName;
         }
 
