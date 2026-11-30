@@ -48,8 +48,11 @@ class SyncIncomingMessage implements ShouldQueue
         // The conversation is keyed by chat_id. In a group that is the group,
         // while the sender fields describe whichever participant wrote last, so
         // they must not rename the conversation. In a direct chat whose chat_id
-        // is a LID, from carries the phone number when GOWA knows it.
-        $phone = $incoming->isGroup ? $incoming->phone : ($incoming->senderPhone() ?? $incoming->phone);
+        // is a LID, from carries the contact's phone number when GOWA knows it.
+        // An echo's from is the account itself, so it keeps the chat's number.
+        $phone = $incoming->isGroup || $incoming->isEcho
+            ? $incoming->phone
+            : ($incoming->senderPhone() ?? $incoming->phone);
 
         $conversationValues = [
             'contact_phone'   => $phone,

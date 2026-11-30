@@ -839,3 +839,20 @@ test('an older device event does not overwrite a newer one', function () {
     expect($instance->status)->toBe(GowaInstanceStatus::Open)
         ->and($instance->meta['device_event']['event'])->toBe('device.reachout_timelock');
 });
+
+test('an echo in a direct chat keeps the contact phone, not the account number', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-echo', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-echo', [
+        'event'   => 'message',
+        'payload' => [
+            'id'         => 'ECHO.1',
+            'chat_id'    => '5511999991111@s.whatsapp.net',
+            'from'       => '5511900000000@s.whatsapp.net',
+            'is_from_me' => true,
+            'body'       => 'oi',
+        ],
+    ])->assertOk();
+
+    expect(GowaConversation::where('instance_id', $instance->id)->value('contact_phone'))->toBe('5511999991111');
+});
