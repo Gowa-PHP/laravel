@@ -33,7 +33,7 @@ Este pacote interage com o ecossistema backend em Go criado pela comunidade open
 ## Requisitos
 
 - PHP >= 8.3
-- Laravel 10, 11, 12 ou 13
+- Laravel 11, 12 ou 13
 - [`gowa-php/sdk`](https://packagist.org/packages/gowa-php/sdk) ^1.5
 - Uma instância ativa do servidor API REST **[GOWA (go-whatsapp-web-multidevice)](https://github.com/aldinokemal/go-whatsapp-web-multidevice)** (`GOWA_BASE_URL`)
 
