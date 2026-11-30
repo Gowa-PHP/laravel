@@ -8,8 +8,8 @@ use Gowa\Laravel\Enums\GowaInstanceStatus;
 use Gowa\Laravel\Models\GowaWebhookCall;
 use Gowa\Laravel\Webhook\Events\GowaWebhookReceived;
 use Gowa\Sdk\Webhook\Event;
-use Illuminate\Support\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Support\Carbon;
 
 /**
  * Keeps the instance status in step with GOWA's device events.

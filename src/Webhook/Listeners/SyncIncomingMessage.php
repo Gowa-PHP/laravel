@@ -41,8 +41,6 @@ class SyncIncomingMessage implements ShouldQueue
             return;
         }
 
-
-
         $incoming = $event->message;
         $chatId = $incoming->chatId;
         $senderName = $incoming->senderName;
