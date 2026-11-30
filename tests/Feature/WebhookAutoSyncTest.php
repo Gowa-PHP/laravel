@@ -788,3 +788,38 @@ test('a LID chat takes the contact phone from the sender', function () {
 
     expect(GowaConversation::where('instance_id', $instance->id)->value('contact_phone'))->toBe('5511999991111');
 });
+
+test('a message older than the last logout does not reopen the instance', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-late', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-late', [
+        'event'     => 'device.logged_out',
+        'timestamp' => '2026-11-30T12:00:00Z',
+        'payload'   => ['code' => 401, 'reason' => 'logged out from another device'],
+    ])->assertOk();
+
+    postWebhook('dev-late', [
+        'event'   => 'message',
+        'payload' => ['id' => 'LATE.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi', 'timestamp' => '2026-11-30T11:59:00Z'],
+    ])->assertOk();
+
+    expect($instance->refresh()->status)->toBe(GowaInstanceStatus::Close);
+
+    postWebhook('dev-late', [
+        'event'   => 'message',
+        'payload' => ['id' => 'NEW.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi', 'timestamp' => '2026-11-30T12:05:00Z'],
+    ])->assertOk();
+
+    expect($instance->refresh()->status)->toBe(GowaInstanceStatus::Open);
+});
+
+test('an older device event does not overwrite a newer one', function () {
+    $instance = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-order', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-order', ['event' => 'device.reachout_timelock', 'timestamp' => '2026-11-30T12:10:00Z', 'payload' => []])->assertOk();
+    postWebhook('dev-order', ['event' => 'device.logged_out', 'timestamp' => '2026-11-30T12:00:00Z', 'payload' => ['code' => 401]])->assertOk();
+
+    $instance->refresh();
+    expect($instance->status)->toBe(GowaInstanceStatus::Open)
+        ->and($instance->meta['device_event']['event'])->toBe('device.reachout_timelock');
+});

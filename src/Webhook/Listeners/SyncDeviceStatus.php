@@ -8,6 +8,7 @@ use Gowa\Laravel\Enums\GowaInstanceStatus;
 use Gowa\Laravel\Models\GowaWebhookCall;
 use Gowa\Laravel\Webhook\Events\GowaWebhookReceived;
 use Gowa\Sdk\Webhook\Event;
+use Illuminate\Support\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
 
 /**
@@ -49,11 +50,19 @@ class SyncDeviceStatus implements ShouldQueue
             return;
         }
 
+        // Queued listeners can run out of order: an older device event must not
+        // overwrite a newer one. GOWA stamps device events in the envelope.
+        $occurredAt = self::occurredAt($event->raw);
         $meta = $instance->meta ?? [];
+        $previous = $meta['device_event']['occurred_at'] ?? null;
+        if (is_string($previous) && Carbon::parse($previous)->greaterThan($occurredAt)) {
+            return;
+        }
+
         $meta['device_event'] = [
             'event'       => $event->event->value,
             'payload'     => (array) ($event->raw['payload'] ?? []),
-            'received_at' => now()->toIso8601String(),
+            'occurred_at' => $occurredAt->toIso8601String(),
         ];
 
         $values = ['meta' => $meta];
@@ -63,5 +72,19 @@ class SyncDeviceStatus implements ShouldQueue
         }
 
         $instance->update($values);
+    }
+
+    /**
+     * @param array<string, mixed> $raw
+     */
+    private static function occurredAt(array $raw): Carbon
+    {
+        $timestamp = $raw['timestamp'] ?? null;
+
+        try {
+            return is_string($timestamp) && $timestamp !== '' ? Carbon::parse($timestamp) : now();
+        } catch (\Throwable) {
+            return now();
+        }
     }
 }

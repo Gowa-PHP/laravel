@@ -41,13 +41,7 @@ class SyncIncomingMessage implements ShouldQueue
             return;
         }
 
-        // A delivered message proves the device has a working session.
-        $instanceValues = ['last_seen_at' => now()];
-        if ($instance->status !== GowaInstanceStatus::Open) {
-            $instanceValues['status'] = GowaInstanceStatus::Open;
-            $instanceValues['connected_at'] = now();
-        }
-        $instance->update($instanceValues);
+
 
         $incoming = $event->message;
         $chatId = $incoming->chatId;
@@ -91,6 +85,19 @@ class SyncIncomingMessage implements ShouldQueue
             is_numeric($incoming->timestamp) => \Carbon\Carbon::createFromTimestamp((int) $incoming->timestamp),
             default                          => \Carbon\Carbon::parse($incoming->timestamp),
         };
+
+        // A delivered message proves the device had a working session when it
+        // was sent. Queued listeners can run out of order, so a message older
+        // than the last device event (a logout, a ban) must not reopen it.
+        $instanceValues = ['last_seen_at' => now()];
+        $lastDeviceEvent = $instance->meta['device_event']['occurred_at'] ?? null;
+        $isNewerThanDeviceEvent = ! is_string($lastDeviceEvent)
+            || $sentAt->greaterThan(\Carbon\Carbon::parse($lastDeviceEvent));
+        if ($instance->status !== GowaInstanceStatus::Open && $isNewerThanDeviceEvent) {
+            $instanceValues['status'] = GowaInstanceStatus::Open;
+            $instanceValues['connected_at'] = now();
+        }
+        $instance->update($instanceValues);
 
         $direction = $incoming->isEcho ? GowaMessageDirection::Outbound : GowaMessageDirection::Inbound;
         $status = $incoming->isEcho ? GowaMessageStatus::Sent : GowaMessageStatus::Delivered;
