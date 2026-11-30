@@ -648,3 +648,46 @@ test('voice notes are detected from media_info when auto-download sends path and
         ->and($captured?->mediaPath())->toBe('statics/media/ptt.oga')
         ->and($captured?->mediaMime())->toBe('audio/ogg; codecs=opus');
 });
+
+test('a global webhook is attributed to the instance named by session_id', function () {
+    $sales = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+    $support = GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open]);
+
+    // Every device posts to the same URL; only the envelope says which one sent it.
+    postWebhook('dev-sales', [
+        'event'      => 'message',
+        'device_id'  => '5511900000002@s.whatsapp.net',
+        'session_id' => 'dev-support',
+        'payload'    => ['id' => 'WAMID.SUPPORT.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    expect(GowaMessage::where('message_id', 'WAMID.SUPPORT.1')->value('instance_id'))->toBe($support->id)
+        ->and(GowaMessage::where('instance_id', $sales->id)->count())->toBe(0);
+});
+
+test('session_id is checked against the signature of the instance it names', function () {
+    withGlobalSecret('global-secret');
+    GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+    GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open, 'webhook_secret' => 'support-secret']);
+
+    $payload = [
+        'event'      => 'message',
+        'session_id' => 'dev-support',
+        'payload'    => ['id' => 'WAMID.FORGED', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ];
+
+    postWebhook('dev-sales', $payload, 'global-secret')->assertForbidden();
+    postWebhook('dev-sales', $payload, 'support-secret')->assertOk();
+});
+
+test('an unknown session_id falls back to the device in the URL', function () {
+    $sales = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
+
+    postWebhook('dev-sales', [
+        'event'      => 'message',
+        'session_id' => '5511900000001@s.whatsapp.net',
+        'payload'    => ['id' => 'WAMID.AUTO.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    expect(GowaMessage::where('message_id', 'WAMID.AUTO.1')->value('instance_id'))->toBe($sales->id);
+});
