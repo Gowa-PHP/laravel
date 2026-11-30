@@ -9,6 +9,7 @@ use Gowa\Laravel\Facades\Gowa;
 use Gowa\Laravel\Models\GowaConversation;
 use Gowa\Laravel\Models\GowaInstance;
 use Gowa\Laravel\Models\GowaMessage;
+use Gowa\Laravel\Models\GowaWebhookCall;
 use Gowa\Laravel\Webhook\Events\GowaMessageReceived;
 use Gowa\Sdk\Dto\SentMessage;
 use Gowa\Sdk\GowaClient;
@@ -665,31 +666,46 @@ test('a global webhook is attributed to the instance named by session_id', funct
         ->and(GowaMessage::where('instance_id', $sales->id)->count())->toBe(0);
 });
 
-test('session_id is checked against the signature of the instance it names', function () {
+test('a global URL is verified with the global secret even when the device has its own', function () {
     withGlobalSecret('global-secret');
     GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
-    GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open, 'webhook_secret' => 'support-secret']);
+    $support = GowaInstance::create(['name' => 'Support', 'device_id' => 'dev-support', 'status' => GowaInstanceStatus::Open, 'webhook_secret' => 'support-secret']);
 
-    $payload = [
+    $payload = fn(string $id) => [
         'event'      => 'message',
         'session_id' => 'dev-support',
-        'payload'    => ['id' => 'WAMID.FORGED', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+        'payload'    => ['id' => $id, 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
     ];
 
-    postWebhook('dev-sales', $payload, 'global-secret')->assertForbidden();
-    postWebhook('dev-sales', $payload, 'support-secret')->assertOk();
+    // GOWA signs global targets with the global secret
+    // (WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL), the device URL with the device's.
+    postWebhook('dev-sales', $payload('GLOBAL.1'), 'global-secret')->assertOk();
+    postWebhook('dev-sales', $payload('GLOBAL.2'), 'support-secret')->assertForbidden();
+    postWebhook('dev-support', $payload('OWN.1'), 'support-secret')->assertOk();
+    postWebhook('dev-support', $payload('OWN.2'), 'global-secret')->assertForbidden();
+
+    expect(GowaMessage::where('instance_id', $support->id)->pluck('message_id')->sort()->values()->all())
+        ->toBe(['GLOBAL.1', 'OWN.1']);
 });
 
-test('an unknown session_id falls back to the device in the URL', function () {
+test('an unknown session_id is not attributed to the device in the URL', function () {
     $sales = GowaInstance::create(['name' => 'Sales', 'device_id' => 'dev-sales', 'status' => GowaInstanceStatus::Open]);
 
     postWebhook('dev-sales', [
-        'event'      => 'message',
-        'session_id' => '5511900000001@s.whatsapp.net',
-        'payload'    => ['id' => 'WAMID.AUTO.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+        'event'      => 'device.logged_out',
+        'session_id' => 'dev-unregistered',
+        'payload'    => ['code' => 401],
     ])->assertOk();
 
-    expect(GowaMessage::where('message_id', 'WAMID.AUTO.1')->value('instance_id'))->toBe($sales->id);
+    postWebhook('dev-sales', [
+        'event'      => 'message',
+        'session_id' => 'dev-unregistered',
+        'payload'    => ['id' => 'WAMID.OTHER.1', 'chat_id' => '5511999991111@s.whatsapp.net', 'body' => 'oi'],
+    ])->assertOk();
+
+    expect($sales->refresh()->status)->toBe(GowaInstanceStatus::Open)
+        ->and(GowaMessage::where('message_id', 'WAMID.OTHER.1')->exists())->toBeFalse()
+        ->and(GowaWebhookCall::where('device_id', 'dev-unregistered')->whereNull('instance_id')->count())->toBe(2);
 });
 
 test('device.logged_out closes the instance and keeps the reason', function () {
